@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SendText — Share text securely without email or phone number</title>
+  <meta name="description" content="Share text privately with a short code. End-to-end encrypted, auto-expiring, and no account, email or phone number required." />
+  <meta name="theme-color" content="#111214" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- ========== Navigation ========== -->
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="logo" href="./" aria-label="SendText home">
+        <span class="logo-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+        </span>
+        <span class="logo-text"><b>Send</b>Text</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#security">Security</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn btn-nav" href="#app">Send a message</a>
+    </div>
+  </header>
+
+  <!-- ========== Hero ========== -->
+  <section class="hero">
+    <div class="hero-glow" aria-hidden="true"></div>
+    <div class="container hero-inner">
+      <span class="eyebrow">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        End-to-end encrypted · No sign-up
+      </span>
+      <h1>Send text anywhere.<br /><span class="accent">No email. No phone number.</span></h1>
+      <p class="lead">
+        Write a message, get a one-time code and share it any way you like.
+        Your text is encrypted on your device and deleted automatically when it expires.
+      </p>
+      <ul class="trust">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>No account required</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>AES-256 encryption</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Self-destructing messages</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ========== App ========== -->
+  <main class="container app-wrap" id="app">
+    <div class="card">
+      <div class="tabs" role="tablist" aria-label="SendText">
+        <button class="tab active" role="tab" data-tab="send" aria-selected="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+          <span>Send</span>
+        </button>
+        <button class="tab" role="tab" data-tab="receive" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+          <span>Receive</span>
+        </button>
+        <button class="tab" role="tab" data-tab="sent" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg>
+          <span>Sent</span><span class="count" id="count-sent" hidden></span>
+        </button>
+        <button class="tab" role="tab" data-tab="received" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          <span>Received</span><span class="count" id="count-received" hidden></span>
+        </button>
+      </div>
+
+      <div class="card-body">
+        <!-- SEND -->
+        <section class="panel active" id="panel-send" role="tabpanel">
+          <div id="send-form">
+            <div class="editor">
+              <textarea id="send-text" placeholder="Write or paste your text here…" maxlength="50000" spellcheck="true" aria-label="Message text"></textarea>
+              <div class="editor-bar">
+                <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to send</span>
+                <span class="editor-right">
+                  <span id="char-count">0 / 50,000</span>
+                  <button type="button" class="link-btn" id="send-clear">Clear</button>
+                </span>
+              </div>
+            </div>
+
+            <div class="options">
+              <label class="field">
+                <span class="field-label">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  Expires after
+                </span>
+                <select id="send-ttl">
+                  <option value="600">10 minutes</option>
+                  <option value="3600">1 hour</option>
+                  <option value="86400" selected>1 day</option>
+                  <option value="604800">7 days</option>
+                </select>
+              </label>
+              <label class="switch">
+                <input type="checkbox" id="send-once" />
+                <span class="slider" aria-hidden="true"></span>
+                <span class="switch-text">
+                  <b>Burn after reading</b>
+                  <small>Delete the message after it is opened once</small>
+                </span>
+              </label>
+            </div>
+
+            <button class="btn btn-primary btn-block" id="send-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span class="btn-label">Encrypt &amp; create code</span>
+            </button>
+          </div>
+
+          <div id="send-result" class="result" hidden>
+            <div class="success-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+            </div>
+            <h2>Your message is ready to share</h2>
+            <p class="muted" id="result-info"></p>
+
+            <p class="label">Share code</p>
+            <div class="code-display">
+              <span id="result-code">----</span>
+              <button class="icon-copy" data-copy="#result-code" aria-label="Copy code" title="Copy code">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+
+            <p class="label">Or share a direct link</p>
+            <div class="input-group">
+              <input id="result-link" readonly aria-label="Share link" />
+              <button class="btn btn-dark" data-copy="#result-link">Copy link</button>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-ghost" id="send-another">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                New message
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- RECEIVE -->
+        <section class="panel" id="panel-receive" role="tabpanel">
+          <form id="receive-form" class="receive-form" autocomplete="off">
+            <div class="receive-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            </div>
+            <h2>Open a message</h2>
+            <p class="muted">Enter the 8-character code you were given.</p>
+            <input id="receive-code" class="code-input" placeholder="XXXX-XXXX" maxlength="9" autocapitalize="characters" spellcheck="false" aria-label="Message code" />
+            <button class="btn btn-primary btn-block" type="submit" id="receive-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+              <span class="btn-label">Decrypt message</span>
+            </button>
+          </form>
+
+          <div id="receive-result" hidden>
+            <div class="note" id="receive-note"></div>
+            <div class="editor">
+              <textarea id="receive-text" readonly aria-label="Received text"></textarea>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" data-copy="#receive-text">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                Copy text
+              </button>
+              <button class="btn btn-ghost" id="receive-another">Open another code</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SENT -->
+        <section class="panel" id="panel-sent" role="tabpanel">
+          <div class="history-head">
+            <div>
+              <h2>Sent messages</h2>
+              <p class="muted">Saved only in this browser. Nobody else can see this list.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" data-clear="sent">Clear history</button>
+          </div>
+          <ul class="history" id="list-sent"></ul>
+        </section>
+
+        <!-- RECEIVED -->
+        <section class="panel" id="panel-received" role="tabpanel">
+          <div class="history-head">
+            <div>
+              <h2>Received messages</h2>
+              <p class="muted">Saved only in this browser. Nobody else can see this list.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" data-clear="received">Clear history</button>
+          </div>
+          <ul class="history" id="list-received"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ========== How it works ========== -->
+  <section class="section" id="how">
+    <div class="container">
+      <p class="kicker">How it works</p>
+      <h2 class="section-title">Private messaging in three steps</h2>
+      <div class="steps">
+        <div class="step">
+          <span class="step-num">1</span>
+          <h3>Write your message</h3>
+          <p>Type or paste any text, then choose how long it should stay available.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">2</span>
+          <h3>Share the code</h3>
+          <p>You get an 8-character code and a link. Send it through any channel you trust.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">3</span>
+          <h3>Receiver opens it</h3>
+          <p>The recipient enters the code, and the text is decrypted right in their browser.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== Security ========== -->
+  <section class="section section-alt" id="security">
+    <div class="container">
+      <p class="kicker">Security</p>
+      <h2 class="section-title">Designed so that we can't read your messages</h2>
+      <div class="features">
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <h3>Encrypted on your device</h3>
+          <p>Text is encrypted with AES-256-GCM in your browser before it is uploaded.</p>
+        </div>
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/></svg></div>
+          <h3>Zero knowledge</h3>
+          <p>The code never reaches our server, so the server only stores unreadable data.</p>
+        </div>
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          <h3>Automatic expiry</h3>
+          <p>Every message is permanently deleted after 10 minutes to 7 days.</p>
+        </div>
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></div>
+          <h3>Burn after reading</h3>
+          <p>Optionally delete a message from the server the moment it is opened.</p>
+        </div>
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m17 8 5 5m0-5-5 5"/></svg></div>
+          <h3>No personal data</h3>
+          <p>No account, email address, phone number or tracking cookies.</p>
+        </div>
+        <div class="feature">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+          <h3>Works everywhere</h3>
+          <p>Runs in any modern browser on desktop or mobile. Nothing to install.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== FAQ ========== -->
+  <section class="section" id="faq">
+    <div class="container narrow">
+      <p class="kicker">FAQ</p>
+      <h2 class="section-title">Frequently asked questions</h2>
+      <div class="faq">
+        <details>
+          <summary>Do I need an account, email or phone number?</summary>
+          <p>No. SendText works without any sign-up. You only need the code to send or receive a message.</p>
+        </details>
+        <details>
+          <summary>Who can read my message?</summary>
+          <p>Only people who have the code or link. The text is encrypted in your browser and the key comes from the code, which is never sent to the server. Share the code only with the person you want to read it.</p>
+        </details>
+        <details>
+          <summary>How long are messages kept?</summary>
+          <p>You choose: 10 minutes, 1 hour, 1 day or 7 days. If you turn on "Burn after reading", the message is deleted as soon as it is opened for the first time.</p>
+        </details>
+        <details>
+          <summary>What are the Sent and Received tabs?</summary>
+          <p>They are a private history stored only in your own browser, so you can find earlier messages again. You can delete them at any time.</p>
+        </details>
+        <details>
+          <summary>Is there a size limit?</summary>
+          <p>Each message can be up to 50,000 characters.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== Footer ========== -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <a class="logo" href="./">
+          <span class="logo-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+          </span>
+          <span class="logo-text"><b>Send</b>Text</span>
+        </a>
+        <p class="footer-tag">Private, expiring text sharing.<br />No email or phone number required.</p>
+      </div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="#app">Send a message</a>
+        <a href="#how">How it works</a>
+        <a href="#security">Security</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </div>
+    <div class="container footer-bottom">
+      <span>© <span id="year"></span> SendText. All rights reserved.</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

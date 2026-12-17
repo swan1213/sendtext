@@ -1,0 +1,10 @@
+{
+  "name": "sendtext",
+  "version": "1.0.0",
+  "description": "Send text anywhere without email or phone number",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}
