@@ -11,7 +11,7 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const DATA_DIR = path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "messages.json");
 
-const MAX_BODY_BYTES = 200 * 1024; // ~100 KB of text after encryption + base64
+const MAX_BODY_BYTES = 1200 * 1024; // up to ~700 KB of formatted text after encryption + base64
 const ALLOWED_TTLS = [600, 3600, 86400, 604800]; // 10m, 1h, 1d, 7d (seconds)
 const RATE_LIMIT = { windowMs: 60_000, max: 30 }; // per IP, per minute
 

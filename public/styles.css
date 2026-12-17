@@ -229,6 +229,65 @@ kbd {
   color: var(--ink-2);
 }
 
+/* toolbar */
+.toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-alt);
+}
+.toolbar select { height: 32px; font-size: 13px; padding: 0 30px 0 10px; background-position: right 8px center; margin-right: 2px; }
+.tb {
+  width: 32px; height: 32px; border: 0; border-radius: 7px;
+  display: grid; place-items: center;
+  background: transparent; color: var(--ink-2); cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.tb svg { width: 16px; height: 16px; }
+.tb:hover { background: #e9ecef; color: var(--ink); }
+.tb.active { background: var(--green-100); color: var(--green-600); }
+.tb:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+.tb-sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 6px; }
+#char-count.over { color: var(--danger); font-weight: 600; }
+
+/* rich editor */
+.rich {
+  position: relative;
+  min-height: 340px; max-height: 640px; overflow: auto;
+  padding: 18px 20px; outline: none;
+  resize: vertical;
+}
+.rich.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute; left: 20px; right: 20px; top: 18px;
+  color: #9ca3af; pointer-events: none;
+}
+
+/* document typography (editor, received view, history preview) */
+.doc { font-size: 15px; line-height: 1.65; color: var(--ink); word-wrap: break-word; }
+.doc-view { padding: 20px 24px; }
+.doc > :first-child { margin-top: 0; }
+.doc > :last-child { margin-bottom: 0; }
+.doc p { margin: 0 0 0.75em; }
+.doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { margin: 1.1em 0 0.45em; line-height: 1.25; font-weight: 700; }
+.doc h1 { font-size: 1.85em; }
+.doc h2 { font-size: 1.45em; }
+.doc h3 { font-size: 1.2em; }
+.doc h4 { font-size: 1.05em; }
+.doc ul, .doc ol { margin: 0 0 0.75em; padding-left: 1.6em; }
+.doc li { margin: 0.15em 0; }
+.doc li > p { margin: 0; }
+.doc blockquote { margin: 0 0 0.75em; padding: 4px 0 4px 16px; border-left: 3px solid var(--line-2); color: var(--ink-2); }
+.doc pre { margin: 0 0 0.75em; padding: 12px 14px; background: var(--bg-alt); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.doc code { font-family: var(--mono); font-size: 0.9em; }
+.doc :not(pre) > code { padding: 1px 5px; background: var(--bg-alt); border: 1px solid var(--line); border-radius: 5px; }
+.doc a { color: #2563eb; text-decoration: underline; }
+.doc hr { border: 0; border-top: 1px solid var(--line-2); margin: 1.2em 0; }
+.doc table { border-collapse: collapse; margin: 0 0 0.9em; max-width: 100%; }
+.doc th, .doc td { border: 1px solid var(--line-2); padding: 6px 10px; vertical-align: top; }
+.doc th { background: var(--bg-alt); font-weight: 600; text-align: left; }
+.doc mark { background: #fef08a; }
+
 /* options */
 .options {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -318,7 +377,7 @@ select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px 
 }
 .code-input::placeholder { color: #d1d5db; }
 .code-input:focus { border-color: var(--green); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.14); }
-#receive-text { min-height: 280px; background: var(--bg-alt); }
+.doc-view { max-height: 560px; overflow: auto; background: #fff; }
 .note {
   display: flex; gap: 10px; align-items: flex-start;
   font-size: 13.5px; padding: 12px 14px; margin-bottom: 14px;
@@ -339,10 +398,13 @@ select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px 
 .h-code { font-family: var(--mono); font-weight: 600; font-size: 15px; letter-spacing: 0.06em; }
 .h-preview {
   grid-column: 1 / -1; font-size: 14px; color: var(--ink-2);
-  white-space: pre-wrap; word-break: break-word;
-  max-height: 4.9em; overflow: hidden;
+  word-break: break-word;
+  max-height: 6.5em; overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 60%, transparent);
+  mask-image: linear-gradient(#000 60%, transparent);
 }
-.h-preview.open { max-height: none; }
+.h-preview.open { max-height: none; overflow: auto; -webkit-mask-image: none; mask-image: none; }
+.h-preview.doc > :first-child { margin-top: 0; }
 .h-meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
 .h-actions { display: flex; gap: 2px; }
 .icon-btn {
