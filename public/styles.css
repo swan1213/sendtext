@@ -228,6 +228,44 @@ kbd {
 .doc th { background: var(--bg-alt); font-weight: 600; text-align: left; }
 .doc mark { background: #fef08a; }
 
+/* attachments */
+.attach { margin-top: 12px; }
+.dropzone {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px;
+  border: 1.5px dashed var(--line-2); border-radius: 12px;
+  font-size: 14px; color: var(--ink-2);
+  cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.dropzone svg { width: 18px; height: 18px; color: var(--muted); }
+.dropzone:hover, .dropzone:focus-visible { border-color: var(--green); background: var(--green-50); outline: none; }
+.dropzone.drag { border-color: var(--green); background: var(--green-50); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.14); }
+.dropzone b { font-weight: 600; color: var(--ink); }
+.muted-inline { color: var(--muted); font-size: 13px; }
+.file-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.file-list:empty { display: none; }
+.file-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.file-icon {
+  width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--bg-alt); color: var(--muted); border: 1px solid var(--line);
+}
+.file-icon.zip { background: #fefce8; color: #a16207; border-color: #fde68a; }
+.file-icon svg { width: 18px; height: 18px; }
+.file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.file-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.file-item .btn { min-width: 96px; }
+.file-total { font-size: 12.5px; color: var(--muted); text-align: right; padding: 2px 4px; }
+.received-files { margin-bottom: 16px; }
+.progress { height: 6px; margin-top: 10px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.progress-bar { height: 100%; width: 0; background: var(--green); transition: width 0.2s; }
+.h-files { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--bg-alt); border: 1px solid var(--line); color: var(--ink-2); }
+
 /* options */
 .options {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

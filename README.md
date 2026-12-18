@@ -5,6 +5,7 @@ Send text anywhere without an email address or phone number.
 Write a message, get an 8-character code, and share it. The recipient enters the code to read the message.
 
 - **End-to-end encrypted:** text is encrypted in the browser with AES-256-GCM, using a key derived from the code. The code never reaches the server.
+- **File attachments:** attach a zip or any other files (up to 10 files, 100 MB in total). Files and their names are encrypted in the browser the same way as the text.
 - **Expiring:** messages are deleted after 10 minutes, 1 hour, 1 day or 7 days, or right after the first read.
 - **No account:** no sign-up, email, phone number or cookies.
 
@@ -22,5 +23,5 @@ Encryption uses the browser's Web Crypto API, which only works on `https://` or 
 
 ## Structure
 
-- `server.js`: HTTP server and API. It stores encrypted messages in `data/messages.json`.
+- `server.js`: HTTP server and API. It stores encrypted messages in `data/messages.json` and encrypted attachments in `data/files/`.
 - `public/`: the web page (`index.html`, `styles.css`, `app.js`).
