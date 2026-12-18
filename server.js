@@ -19,9 +19,13 @@ const ALLOWED_TTLS = [600, 3600, 86400, 604800]; // 10m, 1h, 1d, 7d (seconds)
 const RATE_LIMIT = { windowMs: 60_000, max: 60 }; // per IP, per minute
 
 // Attachments (encrypted in the browser; the server only sees opaque bytes).
+// Files are uploaded in encrypted chunks, so size is limited by disk space, not memory.
 const MAX_FILES = 10;
-const MAX_TOTAL_FILE_BYTES = 100 * 1024 * 1024; // 100 MB of files per message
-const FILE_OVERHEAD = 12 + 16; // AES-GCM IV + auth tag added to each file
+const MAX_TOTAL_FILE_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 2048) * 1024 * 1024; // default 2 GB per message
+const CHUNK_BYTES = 8 * 1024 * 1024; // plaintext chunk size the browser uses
+const MAX_CHUNK_BYTES = 16 * 1024 * 1024; // largest chunk the server accepts
+const CHUNK_OVERHEAD = 12 + 16; // AES-GCM IV + auth tag added to each chunk
+const DISK_RESERVE_BYTES = 512 * 1024 * 1024; // keep this much disk free
 const ONE_TIME_FILE_GRACE_MS = 60 * 60 * 1000; // burn-after-reading: files stay 1 h after the message is opened
 
 const MIME = {
@@ -48,8 +52,18 @@ try {
 } catch {
   uploads = {};
 }
-// An upload interrupted by a restart can never finish.
-for (const up of Object.values(uploads)) up.state = up.state.map((st) => (st === "uploading" ? "empty" : st));
+// A file whose upload was interrupted by a restart starts again from the beginning.
+for (const up of Object.values(uploads)) {
+  if (!up.chunks) up.chunks = Array(up.count).fill(0);
+  up.state.forEach((st, i) => {
+    if (st !== "uploading") return;
+    up.state[i] = "empty";
+    up.total -= up.sizes[i];
+    up.sizes[i] = 0;
+    up.chunks[i] = 0;
+  });
+}
+const busy = new Set(); // "id:i" while a chunk of that file is being written
 
 function writeJsonAtomic(file, data) {
   const tmp = file + ".tmp";
@@ -143,40 +157,61 @@ function readBody(req) {
 
 const isHexId = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 
+function freeDiskBytes() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const st = fs.statfsSync(DATA_DIR);
+    return st.bavail * st.bsize;
+  } catch {
+    return Infinity; // can't tell: don't block uploads
+  }
+}
+
 function tokenMatches(expected, given) {
   const a = Buffer.from(String(expected));
   const b = Buffer.from(String(given || ""));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// PUT /api/messages/:id/files/:i — body is the encrypted file (IV + ciphertext).
-function handleUpload(req, res, id, i) {
+// PUT /api/messages/:id/files/:i?chunk=n&last=0|1 — one encrypted chunk (IV + ciphertext),
+// appended to the file in order. The final chunk has last=1.
+function handleUpload(req, res, id, i, url) {
   const up = uploads[id];
   if (!up || up.expiresAt <= Date.now() || !tokenMatches(up.token, req.headers["x-upload-token"])) {
     return sendJson(res, 403, { error: "Upload not allowed" });
   }
-  if (i >= up.count || up.state[i] !== "empty") return sendJson(res, 409, { error: "File already uploaded" });
-
-  const len = Number(req.headers["content-length"]);
-  if (!Number.isInteger(len) || len <= FILE_OVERHEAD) return sendJson(res, 411, { error: "Content-Length required" });
-  if (up.total + len > MAX_TOTAL_FILE_BYTES + up.count * FILE_OVERHEAD) {
-    return sendJson(res, 413, { error: "Files are larger than 100 MB in total" });
+  if (i >= up.count || up.state[i] === "ready" || up.state[i] === "gone") {
+    return sendJson(res, 409, { error: "File already uploaded" });
   }
+  const key = `${id}:${i}`;
+  if (busy.has(key)) return sendJson(res, 409, { error: "Upload already in progress" });
 
+  const n = Number(url.searchParams.get("chunk"));
+  const last = url.searchParams.get("last") === "1";
+  if (!Number.isInteger(n) || n !== up.chunks[i]) {
+    return sendJson(res, 409, { error: "Unexpected chunk", expected: up.chunks[i] });
+  }
+  const len = Number(req.headers["content-length"]);
+  if (!Number.isInteger(len) || len < CHUNK_OVERHEAD) return sendJson(res, 411, { error: "Content-Length required" });
+  if (len > MAX_CHUNK_BYTES + CHUNK_OVERHEAD) return sendJson(res, 413, { error: "Chunk too large" });
+  if (up.total + len > up.allowed) return sendJson(res, 413, { error: "Files are larger than declared" });
+
+  busy.add(key);
   up.state[i] = "uploading";
   fs.mkdirSync(FILES_DIR, { recursive: true });
   const dest = filePath(id, i);
   const part = dest + ".part";
-  const out = fs.createWriteStream(part);
+  const before = up.sizes[i];
+  const out = fs.createWriteStream(part, { flags: n === 0 ? "w" : "a" });
   let received = 0;
-  let failed = false;
+  let done = false;
 
   const fail = (status, msg) => {
-    if (failed) return;
-    failed = true;
+    if (done) return;
+    done = true;
     out.destroy();
-    unlinkQuiet(part);
-    if (uploads[id]) up.state[i] = "empty";
+    // Roll the file back to its size before this chunk so the chunk can be retried.
+    fs.truncate(part, before, () => busy.delete(key));
     if (!res.headersSent) sendJson(res, status, { error: msg });
     req.destroy();
   };
@@ -189,19 +224,41 @@ function handleUpload(req, res, id, i) {
   req.on("error", () => fail(400, "Upload failed"));
   out.on("error", () => fail(500, "Could not store file"));
   out.on("finish", () => {
-    if (failed) return;
+    if (done) return;
     if (received !== len) return fail(400, "Incomplete upload");
     if (!uploads[id]) {
+      done = true;
+      busy.delete(key);
       unlinkQuiet(part); // message expired during upload
       return sendJson(res, 410, { error: "Message expired" });
     }
-    fs.rename(part, dest, (err) => {
-      if (err) return fail(500, "Could not store file");
-      up.state[i] = "ready";
-      up.sizes[i] = received;
-      up.total += received;
+    up.sizes[i] += received;
+    up.total += received;
+    up.chunks[i] = n + 1;
+
+    const finish = (body) => {
+      done = true;
+      busy.delete(key);
       scheduleSave();
-      sendJson(res, 201, { ok: true });
+      sendJson(res, 201, body);
+    };
+    if (!last) return finish({ ok: true });
+
+    fs.rename(part, dest, (err) => {
+      if (err) {
+        up.sizes[i] -= received;
+        up.total -= received;
+        up.chunks[i] = n;
+        return fail(500, "Could not store file");
+      }
+      up.state[i] = "ready";
+      // Start the expiry clock when every file is in, so a long upload doesn't eat into it.
+      if (up.state.every((st) => st === "ready")) {
+        up.expiresAt = Date.now() + up.ttl * 1000;
+        if (messages[id]) messages[id].expiresAt = up.expiresAt;
+        return finish({ ok: true, complete: true, expiresAt: up.expiresAt });
+      }
+      finish({ ok: true });
     });
   });
   req.pipe(out);
@@ -236,19 +293,25 @@ const isB64 = (s, max) => typeof s === "string" && s.length > 0 && s.length <= m
 
 // ---------- API ----------
 async function handleApi(req, res, url) {
+  // Chunk uploads are authorised by the upload token, so they skip the rate limit
+  // (a 2 GB file is ~256 requests).
+  const fm = url.pathname.match(/^\/api\/messages\/([a-f0-9]{64})\/files\/(\d{1,2})$/);
+  if (fm && req.method === "PUT") return handleUpload(req, res, fm[1], Number(fm[2]), url);
+
   const ip = req.socket.remoteAddress || "unknown";
   if (rateLimited(ip)) return sendJson(res, 429, { error: "Too many requests. Try again in a minute." });
 
-  // Attachments
-  const fm = url.pathname.match(/^\/api\/messages\/([a-f0-9]{64})\/files\/(\d{1,2})$/);
   if (fm) {
-    const [, id, idx] = fm;
-    if (req.method === "PUT") return handleUpload(req, res, id, Number(idx));
-    if (req.method === "GET") return handleDownload(req, res, id, Number(idx));
+    if (req.method === "GET") return handleDownload(req, res, fm[1], Number(fm[2]));
     return sendJson(res, 405, { error: "Method not allowed" });
   }
 
-  // POST /api/messages  { id, iv, ct, ttl, oneTime, files }
+  // GET /api/config — limits the page should show and enforce
+  if (req.method === "GET" && url.pathname === "/api/config") {
+    return sendJson(res, 200, { maxFiles: MAX_FILES, maxFileBytes: MAX_TOTAL_FILE_BYTES, chunkBytes: CHUNK_BYTES });
+  }
+
+  // POST /api/messages  { id, iv, ct, ttl, oneTime, files, fileBytes }
   if (req.method === "POST" && url.pathname === "/api/messages") {
     let data;
     try {
@@ -259,6 +322,14 @@ async function handleApi(req, res, url) {
     const { id, iv, ct, ttl, oneTime } = data || {};
     const files = data?.files ?? 0;
     if (!Number.isInteger(files) || files < 0 || files > MAX_FILES) return sendJson(res, 400, { error: "Too many files" });
+    const fileBytes = files > 0 ? data.fileBytes : 0;
+    if (!Number.isInteger(fileBytes) || fileBytes < 0) return sendJson(res, 400, { error: "Invalid file size" });
+    if (fileBytes > MAX_TOTAL_FILE_BYTES) {
+      return sendJson(res, 413, { error: `Files are limited to ${Math.round(MAX_TOTAL_FILE_BYTES / 1024 / 1024)} MB per message` });
+    }
+    if (fileBytes > 0 && freeDiskBytes() < fileBytes + DISK_RESERVE_BYTES) {
+      return sendJson(res, 507, { error: "The server doesn't have enough storage space for these files right now." });
+    }
     if (!isHexId(id) || !isB64(iv, 32) || !isB64(ct, MAX_BODY_BYTES)) {
       return sendJson(res, 400, { error: "Invalid message payload" });
     }
@@ -276,7 +347,11 @@ async function handleApi(req, res, url) {
         count: files,
         state: Array(files).fill("empty"),
         sizes: Array(files).fill(0),
+        chunks: Array(files).fill(0),
         total: 0,
+        // declared size + per-chunk encryption overhead (with slack for small chunks)
+        allowed: fileBytes + (Math.ceil(fileBytes / (1024 * 1024)) + files) * CHUNK_OVERHEAD,
+        ttl,
         expiresAt,
         oneTime: !!oneTime,
       };

@@ -6,8 +6,18 @@
   const CODE_LEN = 8;
   const MAX_CHARS = 50000;
   const MAX_HTML_BYTES = 700 * 1024; // formatted HTML is much larger than the visible text
+  // File limits come from the server (GET /api/config); these are fallbacks.
+  const limits = { maxFiles: 10, maxFileBytes: 2 * 1024 * 1024 * 1024, chunkBytes: 8 * 1024 * 1024 };
   const MAX_FILES = 10;
-  const MAX_FILE_BYTES = 100 * 1024 * 1024; // total per message
+  const BIG_FILE = 200 * 1024 * 1024; // above this, stream downloads straight to disk when the browser allows
+  fetch("api/config")
+    .then((r) => r.json())
+    .then((c) => {
+      Object.assign(limits, c);
+      const el = document.querySelector("#max-size");
+      if (el) el.textContent = fmtSize(limits.maxFileBytes);
+    })
+    .catch(() => {});
   const { sanitize, sanitizeToFragment, textToHtml } = window.SendTextSanitizer;
   const KDF_ITERATIONS = 200000;
   const SALT = new TextEncoder().encode("sendtext-v1");
@@ -98,6 +108,7 @@
       name: String(f?.name || "file").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 255) || "file",
       size: Number(f?.size) || 0,
       type: /^[\w.+-]+\/[\w.+-]+$/.test(f?.type || "") ? f.type : "application/octet-stream",
+      chunk: Number.isInteger(f?.chunk) && f.chunk > 0 ? f.chunk : 0, // 0 = old single-piece format
     }));
   }
   function parsePayload(plain) {
@@ -150,14 +161,27 @@
     return { iv: toB64(iv), ct: toB64(ct) };
   }
 
-  // Files are stored as IV (12 bytes) + ciphertext.
-  async function encryptFile(key, file) {
+  // Files are split into chunks; each is stored as IV (12 bytes) + ciphertext (+16-byte tag).
+  // The chunk's file index, position and "last" flag are authenticated, so chunks can't be
+  // reordered, swapped between files or cut off without decryption failing.
+  const CHUNK_OVERHEAD = 28;
+  const chunkAad = (fileIdx, n, last) => new TextEncoder().encode(`sendtext-chunk:${fileIdx}:${n}:${last ? 1 : 0}`);
+  const chunkCount = (size, chunk) => Math.max(1, Math.ceil(size / chunk));
+
+  async function encryptChunk(key, plain, fileIdx, n, last) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, await file.arrayBuffer());
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: chunkAad(fileIdx, n, last) }, key, plain);
     return new Blob([iv, ct], { type: "application/octet-stream" });
   }
-  async function decryptFile(key, buf) {
-    const bytes = new Uint8Array(buf);
+  function decryptChunk(key, bytes, fileIdx, n, last) {
+    return crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: chunkAad(fileIdx, n, last) },
+      key,
+      bytes.subarray(12)
+    );
+  }
+  // Old format (before chunking): the whole file in one piece, no additional data.
+  function decryptWhole(key, bytes) {
     return crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12) }, key, bytes.subarray(12));
   }
 
@@ -341,7 +365,9 @@
     if (!hasText && !attachments.length) return toast("Write some text or attach a file first", true);
     if (text.length > MAX_CHARS) return toast("Text is too long", true);
     const html = hasText ? sanitize(sendText.innerHTML) : "";
-    const filesMeta = attachments.map((f) => ({ name: f.name, size: f.size, type: f.type || "application/octet-stream" }));
+    const chunk = limits.chunkBytes;
+    const filesMeta = attachments.map((f) => ({ name: f.name, size: f.size, type: f.type || "application/octet-stream", chunk }));
+    const fileBytes = attachments.reduce((n, f) => n + f.size, 0);
     const payload = JSON.stringify({ v: 2, html, text, files: filesMeta });
     if (new TextEncoder().encode(payload).length > MAX_HTML_BYTES) {
       return toast("This formatted text is too large. Try clearing some formatting.", true);
@@ -366,7 +392,7 @@
         res = await fetch("api/messages", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, ...enc, ttl, oneTime, files: attachments.length }),
+          body: JSON.stringify({ id, ...enc, ttl, oneTime, files: attachments.length, fileBytes }),
         });
         data = await res.json().catch(() => ({}));
         if (res.status !== 409) break;
@@ -374,10 +400,15 @@
       if (!res.ok) throw new Error(data.error || "Could not send message");
 
       if (attachments.length) {
-        await uploadAll(key, id, data.uploadToken, attachments, (pct) => {
-          labelEl.textContent = `Uploading ${pct}%…`;
+        const started = Date.now();
+        const result = await uploadAll(key, id, data.uploadToken, attachments, chunk, (sent, total) => {
+          const pct = Math.min(100, Math.floor((sent / total) * 100));
+          const secs = (Date.now() - started) / 1000;
+          const speed = secs > 1 ? ` · ${fmtSize(sent / secs)}/s` : "";
+          labelEl.textContent = `Uploading ${pct}% (${fmtSize(sent)} of ${fmtSize(total)}${speed})`;
           setProgress(pct);
         });
+        if (result?.expiresAt) data.expiresAt = result.expiresAt; // expiry starts once upload finishes
       }
 
       const sent = load("sent");
@@ -408,7 +439,7 @@
     bar.firstElementChild.style.width = `${pct || 0}%`;
   }
 
-  function putFile(url, token, blob, onProgress) {
+  function putChunk(url, token, blob, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", url);
@@ -416,28 +447,51 @@
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
       xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) return resolve();
-        let msg = "File upload failed";
-        try { msg = JSON.parse(xhr.responseText).error || msg; } catch {}
-        reject(new Error(msg));
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
+        reject(Object.assign(new Error(body.error || "File upload failed"), { status: xhr.status, body }));
       };
-      xhr.onerror = () => reject(new Error("File upload failed. Check your connection."));
+      xhr.onerror = () => reject(Object.assign(new Error("File upload failed. Check your connection."), { status: 0 }));
       xhr.send(blob);
     });
   }
 
-  async function uploadAll(key, id, token, files, onPct) {
+  // Upload every file as encrypted chunks, in order, retrying a failed chunk a few times.
+  async function uploadAll(key, id, token, files, chunk, onProgress) {
     const total = files.reduce((n, f) => n + f.size, 0) || 1;
     let done = 0;
-    onPct(0);
+    let result = null;
+    onProgress(0, total);
     for (let i = 0; i < files.length; i++) {
-      const blob = await encryptFile(key, files[i]);
-      await putFile(`api/messages/${id}/files/${i}`, token, blob, (loaded) =>
-        onPct(Math.min(99, Math.round(((done + Math.min(loaded, files[i].size)) / total) * 100)))
-      );
-      done += files[i].size;
+      const f = files[i];
+      const count = chunkCount(f.size, chunk);
+      for (let n = 0; n < count; n++) {
+        const start = n * chunk;
+        const end = Math.min(f.size, start + chunk);
+        const last = n === count - 1;
+        const blob = await encryptChunk(key, await f.slice(start, end).arrayBuffer(), i, n, last);
+        const url = `api/messages/${id}/files/${i}?chunk=${n}&last=${last ? 1 : 0}`;
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const body = await putChunk(url, token, blob, (loaded) =>
+              onProgress(done + Math.min(end - start, Math.round((loaded / blob.size) * (end - start))), total)
+            );
+            if (body.complete) result = body;
+            break;
+          } catch (e) {
+            // The server already has this chunk (the response was lost): carry on.
+            if (e.status === 409 && e.body?.expected === n + 1) break;
+            const retryable = e.status === 0 || e.status >= 500 || (e.status === 409 && e.body?.error === "Upload already in progress");
+            if (!retryable || attempt >= 4) throw e;
+            await new Promise((r) => setTimeout(r, 1000 * attempt));
+          }
+        }
+        done += end - start;
+        onProgress(done, total);
+      }
     }
-    onPct(100);
+    return result;
   }
 
   // ---------- attachments (send) ----------
@@ -452,7 +506,10 @@
       if (attachments.some((a) => a.name === f.name && a.size === f.size && a.lastModified === f.lastModified)) continue;
       if (attachments.length >= MAX_FILES) { toast(`You can attach up to ${MAX_FILES} files`, true); break; }
       const total = attachments.reduce((n, a) => n + a.size, 0) + f.size;
-      if (total > MAX_FILE_BYTES) { toast(`"${f.name}" doesn't fit: files are limited to 100 MB in total`, true); continue; }
+      if (total > limits.maxFileBytes) {
+        toast(`"${f.name}" doesn't fit: files are limited to ${fmtSize(limits.maxFileBytes)} per message`, true);
+        continue;
+      }
       attachments.push(f);
     }
     renderAttachments();
@@ -584,7 +641,16 @@
       b.className = "link-btn";
       b.textContent = "Download all";
       b.addEventListener("click", async () => {
-        for (const btn of list.querySelectorAll(".file-item .btn")) await downloadFile(+btn.dataset.idx, btn);
+        const totalSize = files.reduce((n, f) => n + f.size, 0);
+        let dir = null;
+        if (totalSize > BIG_FILE && window.showDirectoryPicker) {
+          try {
+            dir = await window.showDirectoryPicker({ mode: "readwrite" });
+          } catch (e) {
+            if (e.name === "AbortError") return;
+          }
+        }
+        for (const btn of list.querySelectorAll(".file-item .btn")) await downloadFile(+btn.dataset.idx, btn, dir);
       });
       all.append(`${files.length} files · ${fmtSize(files.reduce((n, f) => n + f.size, 0))} · `, b);
       list.appendChild(all);
@@ -603,38 +669,102 @@
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
-  async function downloadFile(i, btn) {
+  // Download, decrypt chunk by chunk, and save. Large files go straight to disk when the
+  // browser supports it (Chrome, Edge), so a multi-GB file doesn't have to fit in memory.
+  async function downloadFile(i, btn, dir = null) {
     const cur = currentReceived;
     const f = cur.files[i];
     if (cur.cache.has(i)) return saveBlob(cur.cache.get(i), f.name);
-    btn.disabled = true;
+    if (btn.dataset.saved) return toast(`"${f.name}" was already saved to your disk`);
+
+    let writable = null;
     try {
+      if (dir) {
+        writable = await (await dir.getFileHandle(f.name, { create: true })).createWritable();
+      } else if (f.size > BIG_FILE && window.showSaveFilePicker) {
+        // Must run before any other await so it still counts as part of the click.
+        const handle = await window.showSaveFilePicker({ suggestedName: f.name });
+        writable = await handle.createWritable();
+      }
+    } catch (e) {
+      if (e.name === "AbortError") return; // user cancelled the save dialog
+      writable = null;
+    }
+
+    btn.disabled = true;
+    const parts = [];
+    try {
+      const key = await deriveKey(cur.code);
       const res = await fetch(`api/messages/${cur.id}/files/${i}`, { cache: "no-store" });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || "Could not download file");
       }
-      // Read with progress.
-      const total = Number(res.headers.get("Content-Length")) || 0;
+      const totalBytes = Number(res.headers.get("Content-Length")) || 0;
       const reader = res.body.getReader();
-      const chunks = [];
+      const sink = async (plain) => (writable ? writable.write(plain) : parts.push(plain));
       let got = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.length;
-        if (total) btn.textContent = `${Math.round((got / total) * 100)}%`;
+      const progress = (v) => {
+        got += v;
+        if (totalBytes) btn.textContent = `${Math.floor((got / totalBytes) * 100)}%`;
+      };
+
+      if (!f.chunk) {
+        // Old single-piece format.
+        const chunks = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          progress(value.length);
+        }
+        btn.textContent = "Decrypting…";
+        await sink(await decryptWhole(key, new Uint8Array(await new Blob(chunks).arrayBuffer())));
+      } else {
+        const enc = f.chunk + CHUNK_OVERHEAD;
+        const count = chunkCount(f.size, f.chunk);
+        let buf = new Uint8Array(enc);
+        let fill = 0;
+        let n = 0;
+        const flush = async (bytes) => {
+          if (n >= count) throw new Error("File is longer than expected");
+          await sink(await decryptChunk(key, bytes, i, n, n === count - 1));
+          n++;
+        };
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          progress(value.length);
+          let off = 0;
+          while (off < value.length) {
+            const take = Math.min(enc - fill, value.length - off);
+            buf.set(value.subarray(off, off + take), fill);
+            fill += take;
+            off += take;
+            if (fill === enc) {
+              await flush(buf);
+              buf = new Uint8Array(enc);
+              fill = 0;
+            }
+          }
+        }
+        if (fill > 0) await flush(buf.subarray(0, fill));
+        if (n !== count) throw new Error("The download was incomplete. Please try again.");
       }
-      btn.textContent = "Decrypting…";
-      const key = await deriveKey(cur.code);
-      const plain = await decryptFile(key, await new Blob(chunks).arrayBuffer());
-      const blob = new Blob([plain], { type: f.type });
-      cur.cache.set(i, blob);
-      saveBlob(blob, f.name);
-      btn.textContent = "Save again";
+
+      if (writable) {
+        await writable.close();
+        btn.dataset.saved = "1";
+        btn.textContent = "Saved";
+      } else {
+        const blob = new Blob(parts, { type: f.type });
+        if (blob.size <= BIG_FILE) cur.cache.set(i, blob);
+        saveBlob(blob, f.name);
+        btn.textContent = "Save again";
+      }
       btn.classList.replace("btn-primary", "btn-ghost");
     } catch (e) {
+      if (writable) await writable.abort().catch(() => {});
       btn.textContent = "Download";
       toast(e.name === "OperationError" ? "Could not decrypt this file" : e.message, true);
     } finally {
