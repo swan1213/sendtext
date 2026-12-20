@@ -165,6 +165,7 @@
   // The chunk's file index, position and "last" flag are authenticated, so chunks can't be
   // reordered, swapped between files or cut off without decryption failing.
   const CHUNK_OVERHEAD = 28;
+  const SMALL_CHUNK = 1_000_000; // + 28 bytes still fits under nginx's default 1 MB body limit
   const chunkAad = (fileIdx, n, last) => new TextEncoder().encode(`sendtext-chunk:${fileIdx}:${n}:${last ? 1 : 0}`);
   const chunkCount = (size, chunk) => Math.max(1, Math.ceil(size / chunk));
 
@@ -365,11 +366,13 @@
     if (!hasText && !attachments.length) return toast("Write some text or attach a file first", true);
     if (text.length > MAX_CHARS) return toast("Text is too long", true);
     const html = hasText ? sanitize(sendText.innerHTML) : "";
-    const chunk = limits.chunkBytes;
-    const filesMeta = attachments.map((f) => ({ name: f.name, size: f.size, type: f.type || "application/octet-stream", chunk }));
     const fileBytes = attachments.reduce((n, f) => n + f.size, 0);
-    const payload = JSON.stringify({ v: 2, html, text, files: filesMeta });
-    if (new TextEncoder().encode(payload).length > MAX_HTML_BYTES) {
+    // The chunk size is stored (encrypted) in the message, so it is fixed per message.
+    const build = (chunk) => {
+      const filesMeta = attachments.map((f) => ({ name: f.name, size: f.size, type: f.type || "application/octet-stream", chunk }));
+      return { filesMeta, payload: JSON.stringify({ v: 2, html, text, files: filesMeta }) };
+    };
+    if (new TextEncoder().encode(build(limits.chunkBytes).payload).length > MAX_HTML_BYTES) {
       return toast("This formatted text is too large. Try clearing some formatting.", true);
     }
 
@@ -384,32 +387,50 @@
       const ttl = Number($("#send-ttl").value);
       const oneTime = $("#send-once").checked;
 
-      let code, key, id, res, data;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        code = randomCode();
-        [id, key] = await Promise.all([lookupId(code), deriveKey(code)]);
-        const enc = await encrypt(key, payload);
-        res = await fetch("api/messages", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, ...enc, ttl, oneTime, files: attachments.length, fileBytes }),
-        });
-        data = await res.json().catch(() => ({}));
-        if (res.status !== 409) break;
-      }
-      if (!res.ok) throw new Error(data.error || "Could not send message");
+      const createAndUpload = async (chunk) => {
+        const { filesMeta, payload } = build(chunk);
+        let code, key, id, res, data;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          code = randomCode();
+          [id, key] = await Promise.all([lookupId(code), deriveKey(code)]);
+          const enc = await encrypt(key, payload);
+          res = await fetch("api/messages", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, ...enc, ttl, oneTime, files: attachments.length, fileBytes }),
+          });
+          data = await res.json().catch(() => ({}));
+          if (res.status !== 409) break;
+        }
+        if (!res.ok) throw new Error(data.error || `Could not send message (HTTP ${res.status})`);
 
-      if (attachments.length) {
-        const started = Date.now();
-        const result = await uploadAll(key, id, data.uploadToken, attachments, chunk, (sent, total) => {
-          const pct = Math.min(100, Math.floor((sent / total) * 100));
-          const secs = (Date.now() - started) / 1000;
-          const speed = secs > 1 ? ` · ${fmtSize(sent / secs)}/s` : "";
-          labelEl.textContent = `Uploading ${pct}% (${fmtSize(sent)} of ${fmtSize(total)}${speed})`;
-          setProgress(pct);
-        });
-        if (result?.expiresAt) data.expiresAt = result.expiresAt; // expiry starts once upload finishes
+        if (attachments.length) {
+          const started = Date.now();
+          const result = await uploadAll(key, id, data.uploadToken, attachments, chunk, (sent, total) => {
+            const pct = Math.min(100, Math.floor((sent / total) * 100));
+            const secs = (Date.now() - started) / 1000;
+            const speed = secs > 1 ? ` · ${fmtSize(sent / secs)}/s` : "";
+            labelEl.textContent = `Uploading ${pct}% (${fmtSize(sent)} of ${fmtSize(total)}${speed})`;
+            setProgress(pct);
+          });
+          if (result?.expiresAt) data.expiresAt = result.expiresAt; // expiry starts once upload finishes
+        }
+        return { code, data, filesMeta };
+      };
+
+      // If a proxy in front of the server (e.g. nginx, default 1 MB) rejects our chunks,
+      // start again with chunks small enough to pass. Remembered for this browser tab.
+      const preferred = Number(sessionStorage.getItem("sendtext.chunk")) || limits.chunkBytes;
+      let result;
+      try {
+        result = await createAndUpload(preferred);
+      } catch (e) {
+        if (!e.blockedByProxy || preferred <= SMALL_CHUNK) throw e;
+        toast("The server limits upload size. Retrying with smaller pieces (slower)…");
+        sessionStorage.setItem("sendtext.chunk", String(SMALL_CHUNK));
+        result = await createAndUpload(SMALL_CHUNK);
       }
+      const { code, data, filesMeta } = result;
 
       const sent = load("sent");
       sent.unshift({ code, text, html, files: filesMeta, createdAt: data.createdAt, expiresAt: data.expiresAt, oneTime });
@@ -450,7 +471,15 @@
         let body = {};
         try { body = JSON.parse(xhr.responseText); } catch {}
         if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
-        reject(Object.assign(new Error(body.error || "File upload failed"), { status: xhr.status, body }));
+        // No JSON error means the response came from something in front of SendText (a proxy).
+        const fromProxy = !body.error;
+        let msg = body.error || `File upload failed (HTTP ${xhr.status})`;
+        if (xhr.status === 413 && fromProxy) {
+          msg =
+            "The web server in front of SendText rejects uploads this large. " +
+            "Raise its upload limit (nginx: client_max_body_size 20m;).";
+        }
+        reject(Object.assign(new Error(msg), { status: xhr.status, body, fromProxy }));
       };
       xhr.onerror = () => reject(Object.assign(new Error("File upload failed. Check your connection."), { status: 0 }));
       xhr.send(blob);
@@ -480,6 +509,12 @@
             if (body.complete) result = body;
             break;
           } catch (e) {
+            // Rejected before reaching SendText: a proxy size limit. Some proxies reset the
+            // connection instead of answering 413, which shows up as status 0 on the first chunk.
+            if ((e.status === 413 && e.fromProxy) || (e.status === 0 && done === 0 && attempt >= 2)) {
+              e.blockedByProxy = true;
+              throw e;
+            }
             // The server already has this chunk (the response was lost): carry on.
             if (e.status === 409 && e.body?.expected === n + 1) break;
             const retryable = e.status === 0 || e.status >= 500 || (e.status === 409 && e.body?.error === "Upload already in progress");

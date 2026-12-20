@@ -349,8 +349,8 @@ async function handleApi(req, res, url) {
         sizes: Array(files).fill(0),
         chunks: Array(files).fill(0),
         total: 0,
-        // declared size + per-chunk encryption overhead (with slack for small chunks)
-        allowed: fileBytes + (Math.ceil(fileBytes / (1024 * 1024)) + files) * CHUNK_OVERHEAD,
+        // declared size + per-chunk encryption overhead (allows chunks down to 64 KB)
+        allowed: fileBytes + (Math.ceil(fileBytes / (64 * 1024)) + files) * CHUNK_OVERHEAD,
         ttl,
         expiresAt,
         oneTime: !!oneTime,
